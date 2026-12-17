@@ -1,0 +1,110 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSameCollege(collegeId) {
+      return isSignedIn() && currentUserDoc().collegeId == collegeId;
+    }
+
+    function isAdminOf(collegeId) {
+      return isSignedIn() && (
+        currentUserDoc().role == 'SUPER_ADMIN' ||
+        (currentUserDoc().role == 'ADMIN' && currentUserDoc().collegeId == collegeId)
+      );
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && currentUserDoc().role == 'SUPER_ADMIN';
+    }
+
+    match /colleges/{collegeId} {
+      allow read: if true;
+      allow create, update, delete: if isSuperAdmin() || isAdminOf(collegeId);
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == userId ||
+        isSuperAdmin() ||
+        isSameCollege(resource.data.collegeId)
+      );
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId && request.resource.data.role == resource.data.role && request.resource.data.verificationStatus == resource.data.verificationStatus) ||
+        isAdminOf(resource.data.collegeId)
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /companies/{companyId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && (currentUserDoc().role == 'ADMIN' || currentUserDoc().role == 'SUPER_ADMIN');
+    }
+
+    match /jobs/{jobId} {
+      allow read: if isSameCollege(resource.data.collegeId);
+      allow create: if isSameCollege(request.resource.data.collegeId);
+      allow update: if isSameCollege(resource.data.collegeId) && (
+        resource.data.postedByUserId == request.auth.uid || isAdminOf(resource.data.collegeId)
+      );
+      allow delete: if isAdminOf(resource.data.collegeId);
+    }
+
+    match /referrals/{referralId} {
+      allow read: if isSameCollege(resource.data.collegeId) && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.alumniId == request.auth.uid ||
+        isAdminOf(resource.data.collegeId)
+      );
+      allow create: if isSameCollege(request.resource.data.collegeId) && request.resource.data.studentId == request.auth.uid;
+      allow update: if isSameCollege(resource.data.collegeId) && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.alumniId == request.auth.uid ||
+        isAdminOf(resource.data.collegeId)
+      );
+    }
+
+    match /mentorships/{sessionId} {
+      allow read: if isSameCollege(resource.data.collegeId) && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.alumniId == request.auth.uid ||
+        isAdminOf(resource.data.collegeId)
+      );
+      allow create: if isSameCollege(request.resource.data.collegeId) && request.resource.data.studentId == request.auth.uid;
+      allow update: if isSameCollege(resource.data.collegeId) && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.alumniId == request.auth.uid
+      );
+    }
+
+    match /conversations/{conversationId} {
+      allow read, write: if isSameCollege(resource.data.collegeId) && request.auth.uid in resource.data.participantIds;
+      allow create: if isSameCollege(request.resource.data.collegeId) && request.auth.uid in request.resource.data.participantIds;
+    }
+
+    match /notifications/{notificationId} {
+      allow read, update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn();
+    }
+
+    match /reports/{reportId} {
+      allow read: if isAdminOf(resource.data.collegeId);
+      allow create: if isSameCollege(request.resource.data.collegeId);
+      allow update: if isAdminOf(resource.data.collegeId);
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isSuperAdmin() || isAdminOf(resource.data.collegeId);
+      allow create: if isSignedIn();
+      allow update, delete: if false;
+    }
+  }
+}
