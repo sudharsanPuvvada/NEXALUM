@@ -36,6 +36,66 @@ describe('AlumniBridge End-to-End UI Journeys', () => {
     expect(screen.getByText(/Currently works at Amazon/i)).toBeInTheDocument();
   });
 
+  it('searches dashboard activity from the top navigation', async () => {
+    window.history.pushState({}, '', '/dashboard/student');
+    render(<App />);
+
+    const user = userEvent.setup();
+    const search = await screen.findByRole('textbox', {
+      name: /Search opportunities, companies, and alumni/i,
+    });
+    await user.type(search, '10:30');
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText(/Showing dashboard matches for/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Rohan Verma confirmed your Sunday 10:30 AM IST mentorship session/i)
+    ).toBeInTheDocument();
+  });
+
+  it('saves editable profile details from account settings', async () => {
+    window.history.pushState({}, '', '/settings#profile');
+    render(<App />);
+
+    const user = userEvent.setup();
+    const nameInput = await screen.findByRole('textbox', { name: /Full name/i });
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Aarav Sharma Updated');
+    await user.click(screen.getByRole('button', { name: /Save Profile/i }));
+
+    expect(await screen.findByText('Profile saved')).toBeInTheDocument();
+    expect(screen.getByText('Aarav Sharma Updated')).toBeInTheDocument();
+  });
+
+  it('updates the account avatar with an accepted image upload', async () => {
+    window.history.pushState({}, '', '/settings#profile');
+    render(<App />);
+
+    const user = userEvent.setup();
+    const photo = new File(['image data'], 'profile.png', { type: 'image/png' });
+    await user.upload(screen.getByLabelText(/Upload profile photo/i), photo);
+
+    expect(await screen.findByText('Profile photo updated')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Open profile menu/i }).querySelector('img')
+    ).toBeInTheDocument();
+  });
+
+  it('updates the account email in demo mode', async () => {
+    window.history.pushState({}, '', '/settings#profile');
+    render(<App />);
+
+    const user = userEvent.setup();
+    const emailInput = await screen.findByRole('textbox', { name: /Sign-in email/i });
+    await user.clear(emailInput);
+    await user.type(emailInput, 'aarav.new@nexalum.edu');
+    await user.click(screen.getByRole('button', { name: /Update email/i }));
+
+    expect(await screen.findByText('Email updated')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Open profile menu/i }));
+    expect(screen.getByText('aarav.new@nexalum.edu')).toBeInTheDocument();
+  });
+
   it('denies Admin Dashboard access to students and grants access to College Admin', async () => {
     window.history.pushState({}, '', '/dashboard/admin');
     render(<App />);

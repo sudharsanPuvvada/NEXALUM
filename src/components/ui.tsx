@@ -5,12 +5,15 @@ import { clsx } from 'clsx';
 export function Card({
   children,
   className,
+  id,
 }: {
   children: ReactNode;
   className?: string;
+  id?: string;
 }) {
   return (
     <div
+      id={id}
       className={clsx(
         'rounded-2xl border border-slate-200/80 bg-white shadow-xs transition-shadow',
         className

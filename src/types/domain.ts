@@ -77,6 +77,7 @@ export interface UserProfile {
   isActive: boolean;
   isSampleData?: boolean;
   avatarInitials: string;
+  avatarUrl?: string;
   department: string;
   degree: string;
   graduationYear: number;

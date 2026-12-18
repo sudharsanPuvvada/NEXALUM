@@ -6,6 +6,7 @@ import {
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
+  verifyBeforeUpdateEmail,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
@@ -45,6 +46,7 @@ import type {
   UserRole,
   VerificationStatus,
 } from '@/types/domain';
+import { loginSchema } from '@/types/validation';
 
 const STORAGE_KEY = 'nexalum_alumnibridge_state_v1';
 const ACTIVE_USER_KEY = 'nexalum_active_user_id_v1';
@@ -171,6 +173,10 @@ interface PlatformContextValue {
   markNotificationRead: (notificationId: string) => void;
   markAllNotificationsRead: () => void;
   updateCurrentUserProfile: (patch: Partial<UserProfile>) => ActionResult;
+  requestEmailChange: (
+    email: string
+  ) => Promise<ActionResult<{ verificationRequired: boolean }>>;
+  uploadAvatarFile: (file: File) => Promise<ActionResult<{ url: string }>>;
   uploadResumeFile: (file: File) => Promise<ActionResult<{ fileName: string; url: string }>>;
   deactivateCurrentAccount: () => Promise<void>;
   verifyUserAccount: (userId: string, status: VerificationStatus, note?: string) => ActionResult;
@@ -235,7 +241,14 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
         try {
           const snap = await getDoc(doc(db, 'users', fbUser.uid));
           if (snap.exists()) {
-            const profile = snap.data() as UserProfile;
+            const storedProfile = snap.data() as UserProfile;
+            const profile = {
+              ...storedProfile,
+              email: fbUser.email || storedProfile.email,
+            };
+            if (profile.email !== storedProfile.email) {
+              await setDoc(doc(db, 'users', profile.id), { email: profile.email }, { merge: true });
+            }
             setState((prev) => {
               const exists = prev.users.some((u) => u.id === profile.id);
               return exists
@@ -939,7 +952,7 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
       ...prev,
       users: prev.users.map((u) => (u.id === currentUser.id ? updated : u)),
     }));
-    void syncProfileToFirestore(updated);
+    if (authMode === 'firebase') void syncProfileToFirestore(updated);
     void trackEvent('privacy_settings_updated', {
       openToReferrals: updated.openToReferrals,
       openToMentorship: updated.openToMentorship,
@@ -983,6 +996,111 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     const localUrl = URL.createObjectURL(file);
     updateCurrentUserProfile({ resumeFileName: file.name, resumeUrl: localUrl });
     return { ok: true, data: { fileName: file.name, url: localUrl } };
+  };
+
+  const requestEmailChange: PlatformContextValue['requestEmailChange'] = async (email) => {
+    if (!currentUser) return { ok: false, error: 'Sign in required.' };
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!loginSchema.shape.email.safeParse(normalizedEmail).success) {
+      return { ok: false, error: 'Enter a valid email address.' };
+    }
+    if (normalizedEmail === currentUser.email.toLowerCase()) {
+      return { ok: false, error: 'Enter a different email address.' };
+    }
+    if (
+      state.users.some(
+        (user) => user.id !== currentUser.id && user.email.toLowerCase() === normalizedEmail
+      )
+    ) {
+      return { ok: false, error: 'That email address is already in use.' };
+    }
+
+    if (authMode === 'firebase') {
+      const authUser = getFirebaseAuthInstance()?.currentUser;
+      if (!authUser || authUser.uid !== currentUser.id) {
+        return { ok: false, error: 'Sign in again before changing your email.' };
+      }
+      try {
+        await verifyBeforeUpdateEmail(authUser, normalizedEmail);
+        return { ok: true, data: { verificationRequired: true } };
+      } catch (error) {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          error.code === 'auth/requires-recent-login'
+        ) {
+          return {
+            ok: false,
+            error: 'For your security, sign in again before changing your email.',
+          };
+        }
+        return {
+          ok: false,
+          error: 'Could not send an email verification link. Try again later.',
+        };
+      }
+    }
+
+    const result = updateCurrentUserProfile({ email: normalizedEmail });
+    if (!result.ok) return { ok: false, error: result.error };
+    return { ok: true, data: { verificationRequired: false } };
+  };
+
+  const uploadAvatarFile = async (file: File): Promise<ActionResult<{ url: string }>> => {
+    if (!currentUser) return { ok: false, error: 'Sign in required.' };
+    const extensions: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+    };
+    const extension = extensions[file.type];
+    if (!extension) {
+      return { ok: false, error: 'Choose a JPG, PNG, or WebP image.' };
+    }
+    if (file.size > 512 * 1024) {
+      return { ok: false, error: 'Profile photos must be 512 KB or smaller.' };
+    }
+
+    const storage = getFirebaseStorageInstance();
+    if (authMode === 'firebase') {
+      if (!storage) {
+        return { ok: false, error: 'Profile photo storage is unavailable. Try again later.' };
+      }
+      try {
+        const storageRef = ref(storage, `avatars/${currentUser.id}/${Date.now()}.${extension}`);
+        await uploadBytes(storageRef, file);
+        const url = await getDownloadURL(storageRef);
+        const result = updateCurrentUserProfile({ avatarUrl: url });
+        if (!result.ok) return { ok: false, error: result.error || 'Profile update failed.' };
+        return { ok: true, data: { url } };
+      } catch {
+        return {
+          ok: false,
+          error: 'Profile photo upload failed. Check your connection and try again.',
+        };
+      }
+    }
+
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onerror = () => {
+        resolve({ ok: false, error: reader.error?.message || 'Could not read the selected image.' });
+      };
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') {
+          resolve({ ok: false, error: 'Could not read the selected image.' });
+          return;
+        }
+        const result = updateCurrentUserProfile({ avatarUrl: reader.result });
+        resolve(
+          result.ok
+            ? { ok: true, data: { url: reader.result } }
+            : { ok: false, error: result.error || 'Profile update failed.' }
+        );
+      };
+      reader.readAsDataURL(file);
+    });
   };
 
   const deactivateCurrentAccount = async () => {
@@ -1165,6 +1283,8 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     markNotificationRead,
     markAllNotificationsRead,
     updateCurrentUserProfile,
+    requestEmailChange,
+    uploadAvatarFile,
     uploadResumeFile,
     deactivateCurrentAccount,
     verifyUserAccount,

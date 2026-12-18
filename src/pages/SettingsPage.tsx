@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Lock, Plus, RotateCcw, Save, Upload } from 'lucide-react';
+import { Bell, CircleHelp, Lock, Plus, RotateCcw, Save, Upload } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Card, ConfirmDialog, PageHeader } from '@/components/ui';
 import { usePlatform } from '@/store/platformStore';
@@ -11,6 +11,8 @@ export function SettingsPage() {
     currentUser,
     companies,
     updateCurrentUserProfile,
+    requestEmailChange,
+    uploadAvatarFile,
     uploadResumeFile,
     deactivateCurrentAccount,
     resetDemoData,
@@ -21,6 +23,10 @@ export function SettingsPage() {
   const [headline, setHeadline] = useState(currentUser?.headline || '');
   const [bio, setBio] = useState(currentUser?.bio || '');
   const [skillsInput, setSkillsInput] = useState(currentUser?.skills.join(', ') || '');
+  const [fullName, setFullName] = useState(currentUser?.fullName.replace(/\s*\(.*?\)/, '') || '');
+  const [email, setEmail] = useState(currentUser?.email || '');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [phone, setPhone] = useState(currentUser?.phone || '');
   const [linkedinUrl, setLinkedinUrl] = useState(currentUser?.linkedinUrl || '');
   const [githubUrl, setGithubUrl] = useState(currentUser?.githubUrl || '');
   const [deactivateOpen, setDeactivateOpen] = useState(false);
@@ -34,7 +40,13 @@ export function SettingsPage() {
 
   const saveProfile = (e: React.FormEvent) => {
     e.preventDefault();
-    updateCurrentUserProfile({
+    if (!fullName.trim()) {
+      pushToast('Name required', 'Enter your name before saving your profile.', 'error');
+      return;
+    }
+    const result = updateCurrentUserProfile({
+      fullName: fullName.trim(),
+      phone: phone.trim() || undefined,
       headline,
       bio,
       skills: skillsInput
@@ -44,7 +56,27 @@ export function SettingsPage() {
       linkedinUrl: linkedinUrl || undefined,
       githubUrl: githubUrl || undefined,
     });
+    if (!result.ok) {
+      pushToast('Profile not saved', result.error || 'Please try again.', 'error');
+      return;
+    }
     pushToast('Profile saved', 'Your professional details have been updated.');
+  };
+
+  const saveEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailSaving(true);
+    const result = await requestEmailChange(email);
+    setEmailSaving(false);
+    if (!result.ok) {
+      pushToast('Email not updated', result.error || 'Please try again.', 'error');
+      return;
+    }
+    if (result.data?.verificationRequired) {
+      pushToast('Verification email sent', 'Confirm the link to update your sign-in email.');
+      return;
+    }
+    pushToast('Email updated', 'Your account email has been changed.');
   };
 
   const addEmployment = (e: React.FormEvent) => {
@@ -78,6 +110,19 @@ export function SettingsPage() {
     pushToast('Resume uploaded securely', res.data?.fileName);
   };
 
+  const handleAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const result = await uploadAvatarFile(file);
+    input.value = '';
+    if (!result.ok) {
+      pushToast('Profile photo not updated', result.error, 'error');
+      return;
+    }
+    pushToast('Profile photo updated');
+  };
+
   return (
     <AppShell>
       <PageHeader
@@ -100,9 +145,90 @@ export function SettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-7">
-          <Card className="p-6">
+          <Card id="profile" className="scroll-mt-24 p-6">
             <h2 className="text-base font-bold text-slate-900">Professional Profile</h2>
+            <div className="mt-4 flex items-center gap-4">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
+                {currentUser.avatarUrl ? (
+                  <img src={currentUser.avatarUrl} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  currentUser.avatarInitials
+                )}
+              </span>
+              <div>
+                <label
+                  htmlFor="profile-photo"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Change photo
+                </label>
+                <input
+                  id="profile-photo"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  aria-label="Upload profile photo"
+                  onChange={handleAvatar}
+                  className="sr-only"
+                />
+                <p className="mt-1 text-[10px] text-slate-400">JPG, PNG, or WebP · up to 512 KB</p>
+              </div>
+            </div>
+            <form onSubmit={saveEmail} className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1">
+                  <label htmlFor="profile-email" className="block text-xs font-semibold text-slate-700">
+                    Sign-in email
+                  </label>
+                  <input
+                    id="profile-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={emailSaving || email.trim().toLowerCase() === currentUser.email.toLowerCase()}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-200 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {emailSaving ? 'Sending…' : 'Update email'}
+                </button>
+              </div>
+              <p className="mt-2 text-[10px] text-slate-400">
+                A verification link is required before a new sign-in email takes effect.
+              </p>
+            </form>
             <form onSubmit={saveProfile} className="mt-4 space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="profile-name" className="block text-xs font-semibold text-slate-700">
+                    Full name
+                  </label>
+                  <input
+                    id="profile-name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-phone" className="block text-xs font-semibold text-slate-700">
+                    Contact phone
+                  </label>
+                  <input
+                    id="profile-phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700">Headline</label>
                 <input
@@ -218,7 +344,7 @@ export function SettingsPage() {
         </div>
 
         <div className="space-y-6 lg:col-span-5">
-          <Card className="p-6">
+          <Card id="preferences" className="scroll-mt-24 p-6">
             <div className="flex items-center gap-2">
               <Lock className="h-4 w-4 text-violet-600" />
               <h2 className="text-base font-bold text-slate-900">Privacy & Consent</h2>
@@ -299,6 +425,33 @@ export function SettingsPage() {
             >
               Deactivate My Account
             </button>
+          </Card>
+
+          <Card id="support" className="scroll-mt-24 p-6">
+            <div className="flex items-center gap-2">
+              <CircleHelp className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-bold text-slate-900">Help & Support</h2>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-slate-500">
+              Need help with your next step? Explore opportunities, connect with an alumnus, or send
+              a message to your network.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/jobs')}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+              >
+                Browse opportunities
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/messages')}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+              >
+                Go to messages
+              </button>
+            </div>
           </Card>
         </div>
       </div>
